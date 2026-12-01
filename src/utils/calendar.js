@@ -84,8 +84,15 @@ function endOfPacificDay (date) {
     .toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 }
 
+function normalizedName (value) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase()
+}
+
 function meetingIdentity (piece, timing) {
-  return JSON.stringify([piece.key, piece.section || '', piece.session || '', piece.title || '', piece.location || '', timing])
+  const custom = piece.key === 'custom'
+  const course = custom ? piece.key : normalizedName(piece.key)
+  const location = custom ? piece.location || '' : normalizedName(piece.location)
+  return JSON.stringify([course, piece.section || '', piece.session || '', piece.title || '', location, timing])
 }
 
 function validateRange (startDate, endDate) {
@@ -151,8 +158,6 @@ export function createCalendar ({ quarter, pieces, startDate, endDate, sessionRa
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
   const seen = new Set()
   const events = []
-  const courses = [...new Set(timedPieces.filter(piece => piece.key !== 'custom').map(piece => piece.key))].sort()
-  const colors = new Map(courses.map((course, index) => [course, courseColors[index % courseColors.length]]))
   const series = new Map()
   let eventCount = 0, skippedCount = pieces.length - timedPieces.length
   for (const piece of timedPieces) {
@@ -190,8 +195,10 @@ export function createCalendar ({ quarter, pieces, startDate, endDate, sessionRa
     meeting.activeDays.add(weekday)
   }
 
-  for (const { piece, minutes, duration, firstDate, last, days, activeDays } of series.values()) {
-    if (!firstDate) continue
+  const scheduled = [...series.values()].filter(meeting => meeting.firstDate)
+  const courses = new Set(scheduled.flatMap(({ piece }) => piece.key === 'custom' ? [] : [normalizedName(piece.key)]))
+  const colors = new Map([...courses].sort().map((course, index) => [course, courseColors[index % courseColors.length]]))
+  for (const { piece, minutes, duration, firstDate, last, days, activeDays } of scheduled) {
     const timing = [...days].sort((a, b) => a - b).map(day => [day * 1440 + minutes, day * 1440 + minutes + duration])
     const identity = meetingIdentity(piece, timing.length === 1 ? timing[0] : timing)
     const id = `${quarter}-${encodeURIComponent(identity)}@gogaucho.app`
@@ -208,7 +215,7 @@ export function createCalendar ({ quarter, pieces, startDate, endDate, sessionRa
     if (excluded.length) recurrenceRules.push(`EXDATE;TZID=America/Los_Angeles:${excluded.join(',')}`)
     events.push({
       summary: piece.title || piece.key,
-      ...(colors.has(piece.key) ? { colorId: colors.get(piece.key) } : {}),
+      ...(piece.key !== 'custom' ? { colorId: colors.get(normalizedName(piece.key)) } : {}),
       location: piece.location || '',
       description,
       start: googleTime(startTime),
