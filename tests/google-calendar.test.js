@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createCalendar } from '../src/utils/calendar.js'
 import { createGoogleCalendar, googleCalendarUrl } from '../src/utils/google-calendar.js'
 
 const API = 'https://www.googleapis.com/calendar/v3'
@@ -75,6 +76,31 @@ test('event requests stay sequential and progress advances only after confirmed 
   firstInsert.resolve(inserted())
   await pending
   assert.deepEqual(progress, [[0, 2], [1, 2], [2, 2]])
+})
+
+test('exports one Tuesday and Thursday series and distinct course colors to Google Calendar', async () => {
+  const meeting = (day, key, location) => ({ key, location, wTime: [day * 1440 + 540, day * 1440 + 600] })
+  const { events } = createCalendar({
+    quarter: '20264', startDate: '2026-09-24', endDate: '2026-12-04', noClassDates: ['2026-11-26'],
+    pieces: [
+      meeting(1, 'CMPSC 16', 'PHELPS 3525'),
+      meeting(3, 'CMPSC  16 ', ' PHELPS  3525 '),
+      meeting(4, 'CMPSC  16 ', 'Different room'),
+      meeting(3, 'MATH 4A', 'PHELPS 3525')
+    ]
+  })
+  const mock = http([created(), inserted(), inserted(), inserted()])
+  await add(mock, { events })
+
+  const posted = mock.calls.slice(1).map(call => JSON.parse(call.body))
+  assert.equal(posted.length, 3)
+  const [lecture, otherRoom, math] = posted
+  assert.match(lecture.recurrence[0], /BYDAY=TU,TH$/)
+  assert.equal(lecture.recurrence[1], 'EXDATE;TZID=America/Los_Angeles:20261126T090000')
+  assert.ok(lecture.colorId)
+  assert.equal(lecture.colorId, otherRoom.colorId)
+  assert.ok(math.colorId)
+  assert.notEqual(lecture.colorId, math.colorId)
 })
 
 test('missing token, empty events and prior cancellation perform no network requests', async () => {
